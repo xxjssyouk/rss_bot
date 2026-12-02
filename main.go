@@ -84,7 +84,6 @@ func loadRSSConfig(path string) (RSSConfig, error) {
 }
 
 func cleanText(value string) string {
-	value = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</\\1>`).ReplaceAllString(value, " ")
 	value = tagRE.ReplaceAllString(value, " ")
 	value = html.UnescapeString(value)
 	return strings.Join(strings.Fields(value), " ")
