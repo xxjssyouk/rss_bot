@@ -2,7 +2,7 @@ name: RSS Everyday
 on: 
   workflow_dispatch:
   schedule:
-    - cron: '0 */4 * * *'
+    - cron: '0 */8 * * *'
 #env:
 #  TZ: Asia/Shanghai
 
