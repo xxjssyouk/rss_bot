@@ -174,13 +174,40 @@ func buildCaption(post Post, maxSummary int) string {
 		post.Source + "\n原文：" + post.Link
 }
 
+var retryAfterRE = regexp.MustCompile(`(?i)retry after (\d+)`)
+
+func sendMessageWithRetry(bot *tgbotapi.BotAPI, message tgbotapi.Chattable) error {
+	for attempt := 1; ; attempt++ {
+		_, err := bot.Send(message)
+		if err == nil {
+			return nil
+		}
+
+		match := retryAfterRE.FindStringSubmatch(err.Error())
+		if match == nil {
+			return err
+		}
+
+		seconds, parseErr := time.ParseDuration(match[1] + "s")
+		if parseErr != nil {
+			return err
+		}
+		wait := seconds + time.Second
+		log.Printf("Telegram 触发限流，等待 %s 后重试（第 %d 次）: %v", wait, attempt, err)
+		time.Sleep(wait)
+	}
+}
+
 func pushPosts(bot *tgbotapi.BotAPI, posts []Post) error {
 	var failures []string
 
 	for i, post := range posts {
+		if i > 0 {
+			time.Sleep(3 * time.Second)
+		}
+
 		message := tgbotapi.NewMessage(*channelID, fmt.Sprintf("%s\n%s", post.Title, post.Link))
-		_, err := bot.Send(message)
-		if err != nil {
+		if err := sendMessageWithRetry(bot, message); err != nil {
 			failures = append(failures, fmt.Sprintf("第 %d 条消息发送失败: %v", i+1, err))
 			log.Printf("Telegram 推送失败（%d/%d）: %v", i+1, len(posts), err)
 			continue
