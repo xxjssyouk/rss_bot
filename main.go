@@ -22,7 +22,8 @@ import (
 var (
 	botToken  = flag.String("tg_bot", "", "Telegram bot token")
 	channelID = flag.Int64("tg_channel", 0, "Telegram channel id")
-	tagRE     = regexp.MustCompile("<[^>]*>")
+	tagRE        = regexp.MustCompile("<[^>]*>")
+	scriptStyleRE = regexp.MustCompile("(?is)<script[^>]*>.*?</script>|<style[^>]*>.*?</style>")
 	imgRE     = regexp.MustCompile(`(?is)<img[^>]+src=["']([^"']+)["']`)
 )
 
@@ -84,6 +85,7 @@ func loadRSSConfig(path string) (RSSConfig, error) {
 }
 
 func cleanText(value string) string {
+	value = scriptStyleRE.ReplaceAllString(value, " ")
 	value = tagRE.ReplaceAllString(value, " ")
 	value = html.UnescapeString(value)
 	return strings.Join(strings.Fields(value), " ")
