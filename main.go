@@ -85,7 +85,7 @@ func fetchPosts(info RSSInfo, parser *gofeed.Parser, start, end time.Time) ([]st
 		}
 		published := item.PublishedParsed.UTC()
 		if !published.Before(start) && published.Before(end) {
-			posts = append(posts, fmt.Sprintf("%s\n%s\n\n频道：@jaaleng", item.Title, item.Link))
+			posts = append(posts, fmt.Sprintf("Jaaleng\n\n%s\n%s\n\n频道：@Jaaleng", item.Title, item.Link))
 		}
 	}
 	return posts, nil
