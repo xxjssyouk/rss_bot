@@ -5,11 +5,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -20,6 +22,8 @@ import (
 var (
 	botToken  = flag.String("tg_bot", "", "Telegram bot token")
 	channelID = flag.Int64("tg_channel", 0, "Telegram channel id")
+	tagRE     = regexp.MustCompile("<[^>]*>")
+	imgRE     = regexp.MustCompile(`(?is)<img[^>]+src=["']([^"']+)["']`)
 )
 
 type RSSConfig struct {
@@ -30,6 +34,14 @@ type RSSInfo struct {
 	Title       string `json:"title"`
 	URL         string `json:"url"`
 	FullContent bool   `json:"full_content"`
+}
+
+type Post struct {
+	Title   string
+	Link    string
+	Source  string
+	Summary string
+	Image   string
 }
 
 func loadRSSConfig(path string) (RSSConfig, error) {
@@ -46,7 +58,6 @@ func loadRSSConfig(path string) (RSSConfig, error) {
 		return config, fmt.Errorf("解析 RSS 配置失败: %w", err)
 	}
 
-	// 确保文件中只有一个 JSON 文档，拒绝尾部拼接的对象或其他内容。
 	var extra interface{}
 	if err := decoder.Decode(&extra); err != io.EOF {
 		if err == nil {
@@ -72,40 +83,129 @@ func loadRSSConfig(path string) (RSSConfig, error) {
 	return config, nil
 }
 
-func fetchPosts(info RSSInfo, parser *gofeed.Parser, start, end time.Time) ([]string, error) {
+func cleanText(value string) string {
+	value = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</\\1>`).ReplaceAllString(value, " ")
+	value = tagRE.ReplaceAllString(value, " ")
+	value = html.UnescapeString(value)
+	return strings.Join(strings.Fields(value), " ")
+}
+
+func truncateText(value string, maxRunes int) string {
+	runes := []rune(value)
+	if len(runes) <= maxRunes {
+		return value
+	}
+	return string(runes[:maxRunes-1]) + "…"
+}
+
+func resolveURL(baseURL, rawURL string) string {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return ""
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return ""
+	}
+	return base.ResolveReference(parsed).String()
+}
+
+func extractImage(item *gofeed.Item, baseURL string) string {
+	if item.Image != nil && item.Image.URL != "" {
+		return resolveURL(baseURL, item.Image.URL)
+	}
+	for _, enclosure := range item.Enclosures {
+		if enclosure != nil && strings.HasPrefix(strings.ToLower(enclosure.Type), "image/") {
+			return resolveURL(baseURL, enclosure.URL)
+		}
+	}
+	for _, content := range []string{item.Content, item.Description} {
+		match := imgRE.FindStringSubmatch(content)
+		if len(match) > 1 {
+			return resolveURL(baseURL, match[1])
+		}
+	}
+	return ""
+}
+
+func fetchPosts(info RSSInfo, parser *gofeed.Parser, start, end time.Time) ([]Post, error) {
 	feed, err := parser.ParseURL(info.URL)
 	if err != nil {
 		return nil, fmt.Errorf("抓取失败: %w", err)
 	}
 
-	posts := make([]string, 0)
+	posts := make([]Post, 0)
 	for _, item := range feed.Items {
 		if item.PublishedParsed == nil {
 			continue
 		}
 		published := item.PublishedParsed.UTC()
-		if !published.Before(start) && published.Before(end) {
-			posts = append(posts, fmt.Sprintf("%s\n%s", item.Title, item.Link))
+		if published.Before(start) || !published.Before(end) {
+			continue
 		}
+
+		summary := cleanText(item.Description)
+		if summary == "" {
+			summary = cleanText(item.Content)
+		}
+		if summary == "" {
+			summary = "点击下方链接阅读原文。"
+		}
+
+		posts = append(posts, Post{
+			Title:   strings.TrimSpace(item.Title),
+			Link:    strings.TrimSpace(item.Link),
+			Source:  info.Title,
+			Summary: summary,
+			Image:   extractImage(item, info.URL),
+		})
 	}
 	return posts, nil
 }
 
-func pushPosts(bot *tgbotapi.BotAPI, messages []string) error {
+func buildCaption(post Post, maxSummary int) string {
+	return truncateText(post.Title, 180) + "\n\n" +
+		truncateText(post.Summary, maxSummary) + "\n\n来源：" +
+		post.Source + "\n原文：" + post.Link
+}
+
+func pushPosts(bot *tgbotapi.BotAPI, posts []Post) error {
 	var failures []string
 
-	for i, message := range messages {
-		_, err := bot.Send(tgbotapi.NewMessage(*channelID, message))
+	for i, post := range posts {
+		var err error
+		if post.Image != "" {
+			photo := tgbotapi.NewPhotoShare(*channelID, post.Image)
+			photo.Caption = buildCaption(post, 500)
+			_, err = bot.Send(photo)
+			if err != nil {
+				log.Printf("图片消息发送失败，改为文字消息（%d/%d）: %v", i+1, len(posts), err)
+			}
+		}
+
+		if post.Image == "" || err != nil {
+			message := tgbotapi.NewMessage(*channelID, buildCaption(post, 2500))
+			_, err = bot.Send(message)
+		}
+
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("第 %d 条消息发送失败: %v", i+1, err))
-			log.Printf("Telegram 推送失败（%d/%d）: %v", i+1, len(messages), err)
+			log.Printf("Telegram 推送失败（%d/%d）: %v", i+1, len(posts), err)
 			continue
 		}
-		log.Printf("Telegram 推送成功（%d/%d）", i+1, len(messages))
+		if post.Image != "" {
+			log.Printf("Telegram 图文推送成功（%d/%d）", i+1, len(posts))
+		} else {
+			log.Printf("Telegram 文字推送成功（%d/%d，无配图）", i+1, len(posts))
+		}
 	}
 
 	if len(failures) > 0 {
-		return fmt.Errorf("%d/%d 条 Telegram 消息发送失败: %s", len(failures), len(messages), strings.Join(failures, "; "))
+		return fmt.Errorf("%d/%d 条 Telegram 消息发送失败: %s", len(failures), len(posts), strings.Join(failures, "; "))
 	}
 	return nil
 }
@@ -129,32 +229,38 @@ func run() error {
 	parser := gofeed.NewParser()
 	parser.Client = &http.Client{Timeout: 30 * time.Second}
 
-	messages := make([]string, 0)
+	posts := make([]Post, 0)
 	var fetchFailures []string
 	successCount := 0
 
 	for _, info := range config.RSSInfo {
-		posts, fetchErr := fetchPosts(info, parser, start, end)
+		sourcePosts, fetchErr := fetchPosts(info, parser, start, end)
 		if fetchErr != nil {
 			fetchFailures = append(fetchFailures, fmt.Sprintf("%s: %v", info.Title, fetchErr))
 			log.Printf("[抓取失败] %s (%s): %v", info.Title, info.URL, fetchErr)
 			continue
 		}
 		successCount++
-		messages = append(messages, posts...)
-		log.Printf("[抓取成功] %s：发现 %d 篇符合时间范围的文章", info.Title, len(posts))
+		posts = append(posts, sourcePosts...)
+		withImages := 0
+		for _, post := range sourcePosts {
+			if post.Image != "" {
+				withImages++
+			}
+		}
+		log.Printf("[抓取成功] %s：发现 %d 篇文章，其中 %d 篇有配图", info.Title, len(sourcePosts), withImages)
 	}
 
 	log.Printf("RSS 抓取汇总：成功 %d/%d，失败 %d，待推送文章 %d 篇",
-		successCount, len(config.RSSInfo), len(fetchFailures), len(messages))
+		successCount, len(config.RSSInfo), len(fetchFailures), len(posts))
 
 	var pushErr error
-	if len(messages) > 0 {
+	if len(posts) > 0 {
 		bot, botErr := tgbotapi.NewBotAPI(*botToken)
 		if botErr != nil {
 			pushErr = fmt.Errorf("初始化 Telegram Bot 失败: %w", botErr)
 		} else {
-			pushErr = pushPosts(bot, messages)
+			pushErr = pushPosts(bot, posts)
 		}
 	} else {
 		log.Printf("本轮没有符合时间范围的新文章")
