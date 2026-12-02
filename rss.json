@@ -1,12 +1,16 @@
 {
-  "title": "知乎 RSS",
-  "url": "https://www.zhihu.com/rss"
-},
-{
-  "title": "阮一峰的网络日志",
-  "url": "http://feeds.feedburner.com/ruanyifeng"
-},
-{
-  "title": "少数派",
-  "url": "https://sspai.com/feed"
+  "rss_info": [
+    {
+      "title": "知乎 RSS",
+      "url": "https://www.zhihu.com/rss"
+    },
+    {
+      "title": "阮一峰的网络日志",
+      "url": "http://feeds.feedburner.com/ruanyifeng"
+    },
+    {
+      "title": "少数派",
+      "url": "https://sspai.com/feed"
+    }
+  ]
 }
