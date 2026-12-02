@@ -178,31 +178,14 @@ func pushPosts(bot *tgbotapi.BotAPI, posts []Post) error {
 	var failures []string
 
 	for i, post := range posts {
-		var err error
-		if post.Image != "" {
-			photo := tgbotapi.NewPhotoShare(*channelID, post.Image)
-			photo.Caption = buildCaption(post, 500)
-			_, err = bot.Send(photo)
-			if err != nil {
-				log.Printf("图片消息发送失败，改为文字消息（%d/%d）: %v", i+1, len(posts), err)
-			}
-		}
-
-		if post.Image == "" || err != nil {
-			message := tgbotapi.NewMessage(*channelID, buildCaption(post, 2500))
-			_, err = bot.Send(message)
-		}
-
+		message := tgbotapi.NewMessage(*channelID, fmt.Sprintf("%s\n%s", post.Title, post.Link))
+		_, err := bot.Send(message)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("第 %d 条消息发送失败: %v", i+1, err))
 			log.Printf("Telegram 推送失败（%d/%d）: %v", i+1, len(posts), err)
 			continue
 		}
-		if post.Image != "" {
-			log.Printf("Telegram 图文推送成功（%d/%d）", i+1, len(posts))
-		} else {
-			log.Printf("Telegram 文字推送成功（%d/%d，无配图）", i+1, len(posts))
-		}
+		log.Printf("Telegram 推送成功（%d/%d）", i+1, len(posts))
 	}
 
 	if len(failures) > 0 {
