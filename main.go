@@ -85,7 +85,7 @@ func fetchPosts(info RSSInfo, parser *gofeed.Parser, start, end time.Time) ([]st
 		}
 		published := item.PublishedParsed.UTC()
 		if !published.Before(start) && published.Before(end) {
-			posts = append(posts, fmt.Sprintf("%s\n%s\n\n频道：@Jaaleng", item.Title, item.Link))
+			posts = append(posts, fmt.Sprintf("%s\n%s", item.Title, item.Link))
 		}
 	}
 	return posts, nil
@@ -97,15 +97,23 @@ func pushPosts(bot *tgbotapi.BotAPI, messages []string) error {
 	for i, message := range messages {
 		_, err := bot.Send(tgbotapi.NewMessage(*channelID, message))
 		if err != nil {
-			failures = append(failures, fmt.Sprintf("第 %d 条消息发送失败: %v", i+1, err))
-			log.Printf("Telegram 推送失败（%d/%d）: %v", i+1, len(messages), err)
+			failures = append(failures, fmt.Sprintf("第 %d 篇文章发送失败: %v", i+1, err))
+			log.Printf("Telegram 文章发送失败（%d/%d）: %v", i+1, len(messages), err)
 			continue
 		}
-		log.Printf("Telegram 推送成功（%d/%d）", i+1, len(messages))
+
+		// 将频道链接作为独立消息发送，使其显示在文章及网页预览卡片之后。
+		_, err = bot.Send(tgbotapi.NewMessage(*channelID, "频道：@Jaaleng"))
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("第 %d 篇文章的频道链接发送失败: %v", i+1, err))
+			log.Printf("Telegram 频道链接发送失败（%d/%d）: %v", i+1, len(messages), err)
+			continue
+		}
+		log.Printf("Telegram 推送成功（%d/%d，含频道链接）", i+1, len(messages))
 	}
 
 	if len(failures) > 0 {
-		return fmt.Errorf("%d/%d 条 Telegram 消息发送失败: %s", len(failures), len(messages), strings.Join(failures, "; "))
+		return fmt.Errorf("推送过程中有 %d 项失败: %s", len(failures), strings.Join(failures, "; "))
 	}
 	return nil
 }
