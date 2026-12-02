@@ -124,7 +124,7 @@ func run() error {
 
 	now := time.Now().UTC()
 	end := now.Truncate(time.Hour)
-	start := end.Add(-4 * time.Hour)
+	start := end.Add(-8 * time.Hour)
 
 	parser := gofeed.NewParser()
 	parser.Client = &http.Client{Timeout: 30 * time.Second}
