@@ -99,6 +99,10 @@ func truncateText(value string, maxRunes int) string {
 	return string(runes[:maxRunes-1]) + "…"
 }
 
+func escapeHTML(value string) string {
+	return html.EscapeString(strings.TrimSpace(value))
+}
+
 func resolveURL(baseURL, rawURL string) string {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
@@ -168,10 +172,33 @@ func fetchPosts(info RSSInfo, parser *gofeed.Parser, start, end time.Time) ([]Po
 	return posts, nil
 }
 
-func buildCaption(post Post, maxSummary int) string {
-	return truncateText(post.Title, 180) + "\n\n" +
-		truncateText(post.Summary, maxSummary) + "\n\n来源：" +
-		post.Source + "\n原文：" + post.Link
+// buildCaption 生成 HTML 排版：粗体标题、分段摘要、蓝色来源链接。
+// photoCaption=true 时按图片 caption 的 1024 字符上限截断；否则按文字消息 4096 上限。
+func buildCaption(post Post, photoCaption bool) string {
+	maxSummary := 300
+	maxTitle := 180
+	if !photoCaption {
+		maxSummary = 600
+	}
+
+	title := escapeHTML(truncateText(post.Title, maxTitle))
+	summary := escapeHTML(truncateText(post.Summary, maxSummary))
+	source := escapeHTML(post.Source)
+	link := escapeHTML(post.Link)
+
+	body := fmt.Sprintf("<b>%s</b>\n\n%s", title, summary)
+	if link != "" {
+		body += fmt.Sprintf("\n\n<a href=\"%s\">%s</a>", link, source)
+	} else {
+		body += fmt.Sprintf("\n\n%s", source)
+	}
+
+	if photoCaption {
+		body = truncateText(body, 1000)
+	} else {
+		body = truncateText(body, 4000)
+	}
+	return body
 }
 
 var retryAfterRE = regexp.MustCompile(`(?i)retry after (\d+)`)
@@ -206,8 +233,28 @@ func pushPosts(bot *tgbotapi.BotAPI, posts []Post) error {
 			time.Sleep(3 * time.Second)
 		}
 
-		message := tgbotapi.NewMessage(*channelID, fmt.Sprintf("%s\n%s", post.Title, post.Link))
-		if err := sendMessageWithRetry(bot, message); err != nil {
+		var message tgbotapi.Chattable
+		if post.Image != "" {
+			photo := tgbotapi.NewPhoto(*channelID, tgbotapi.FileURL(post.Image))
+			photo.Caption = buildCaption(post, true)
+			photo.ParseMode = tgbotapi.ModeHTML
+			message = photo
+		} else {
+			msg := tgbotapi.NewMessage(*channelID, buildCaption(post, false))
+			msg.ParseMode = tgbotapi.ModeHTML
+			message = msg
+		}
+
+		err := sendMessageWithRetry(bot, message)
+		// 图片消息发送失败（防盗链、图片不可访问等）时，自动回退为纯文字消息重发一次。
+		if err != nil && post.Image != "" {
+			log.Printf("图片推送失败，回退纯文字消息（%d/%d）: %v", i+1, len(posts), err)
+			fallback := tgbotapi.NewMessage(*channelID, buildCaption(post, false))
+			fallback.ParseMode = tgbotapi.ModeHTML
+			err = sendMessageWithRetry(bot, fallback)
+		}
+
+		if err != nil {
 			failures = append(failures, fmt.Sprintf("第 %d 条消息发送失败: %v", i+1, err))
 			log.Printf("Telegram 推送失败（%d/%d）: %v", i+1, len(posts), err)
 			continue
