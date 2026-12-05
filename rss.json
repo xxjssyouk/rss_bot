@@ -23,6 +23,22 @@
     {
       "title": "姜一一的博客",
       "url": "https://134688.xyz/rss.xml"
+    },
+    {
+      "title": "OpenAI News",
+      "url": "https://openai.com/news/rss.xml"
+    },
+    {
+      "title": "Google Gemini",
+      "url": "https://blog.google/products-and-platforms/products/gemini/rss/"
+    },
+    {
+      "title": "Google DeepMind",
+      "url": "https://deepmind.google/blog/rss.xml"
+    },
+    {
+      "title": "Claude Platform",
+      "url": "https://platform.claude.com/docs/en/release-notes/feed.xml"
     }
   ]
 }
