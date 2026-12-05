@@ -19,6 +19,13 @@ import (
 	"github.com/mmcdole/gofeed"
 )
 
+// photoConfigFromURL 兼容旧版 tgbotapi v4.6.4：该版本没有 NewPhoto/FileURL，
+// URL 图片需要通过 UseExisting=true + FileID 字段传图片链接。
+func photoConfigFromURL(chatID int64, imageURL string) tgbotapi.PhotoConfig {
+	photo := tgbotapi.NewPhotoShare(chatID, imageURL)
+	return photo
+}
+
 var (
 	botToken  = flag.String("tg_bot", "", "Telegram bot token")
 	channelID = flag.Int64("tg_channel", 0, "Telegram channel id")
@@ -235,7 +242,7 @@ func pushPosts(bot *tgbotapi.BotAPI, posts []Post) error {
 
 		var message tgbotapi.Chattable
 		if post.Image != "" {
-			photo := tgbotapi.NewPhoto(*channelID, tgbotapi.FileURL(post.Image))
+			photo := photoConfigFromURL(*channelID, post.Image)
 			photo.Caption = buildCaption(post, true)
 			photo.ParseMode = tgbotapi.ModeHTML
 			message = photo
